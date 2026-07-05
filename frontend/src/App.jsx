@@ -3,7 +3,7 @@ import { io } from "socket.io-client";
 
 // ── Real live data from Node.js server via WebSockets ──
 function useRealData() {
-  const [dbm, setDbm] = useState(3.3);
+  const [dbm, setDbm] = useState(-55);
   const [pir, setPir] = useState(false);
   const [sound, setSound] = useState(0);
   const [alerts, setAlerts] = useState([]);
@@ -71,12 +71,12 @@ function useRealData() {
 }
 
 // ── Mini sparkline chart ──
-function DbmChart({ history, threshold }) {
+function DbmChart({ history, threshold = -40 }) {
   const W = 340, H = 90;
   const vals = history.map((h) => h.v);
-  const min = 0, max = 10; 
-  const toY = (v) => H - ((v - min) / (max - min)) * H;
-  const toX = (i) => (i / (Math.max(1, vals.length - 1))) * W;
+  const min = -70, max = -30; // quiet → strong (less negative = higher on chart)
+  const toY = (v) => H - ((Math.max(min, Math.min(max, v)) - min) / (max - min)) * H;
+  const toX = (i) => (i / Math.max(1, vals.length - 1)) * W;
 
   const points = vals.map((v, i) => `${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(" ");
   const threshY = toY(threshold);
@@ -84,14 +84,13 @@ function DbmChart({ history, threshold }) {
   return (
     <svg width="100%" height="100%" viewBox={`0 0 ${W} ${H}`} style={{ display: "block", overflow: "visible" }}>
       <line x1="0" y1={threshY} x2={W} y2={threshY} stroke="#f59e0b" strokeWidth="1" strokeDasharray="4 3" opacity="0.7" />
-      <text x={W - 4} y={threshY - 4} fontSize="9" fill="#f59e0b" textAnchor="end" opacity="0.9">threshold 1.5 V</text>
-      <polygon points={`0,${H} ${points} ${W},${H}`} fill="rgba(239,68,68,0.08)" strokeLinejoin="round" strokeLinecap="round" />
+      <text x={W - 4} y={threshY - 4} fontSize="9" fill="#f59e0b" textAnchor="end" opacity="0.9">{threshold} dBm</text>
+      <polygon points={`0,${H} ${points} ${W},${H}`} fill="rgba(239,68,68,0.08)" />
       <polyline points={points} fill="none" stroke="#ef4444" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
       {vals.length > 0 && (
-        <circle 
+        <circle
           cx={toX(vals.length - 1)} cy={toY(vals[vals.length - 1])} r="3"
-          fill={vals[vals.length - 1] >= threshold ? "#ef4444" : "#22c55e"} // <-- Flipped to >=
-          style={{ transition: "all 0.3s ease" }}
+          fill={vals[vals.length - 1] >= threshold ? "#ef4444" : "#22c55e"}
         />
       )}
     </svg>
@@ -100,34 +99,33 @@ function DbmChart({ history, threshold }) {
 
 // ── Gauge arc for RF Voltage ──
 function DbmGauge({ value }) {
-  const min = 0, max = 10;
-  const pct = Math.max(0, Math.min(1, (value - min) / (max - min)));
+  const min = -70, max = -30;
+  const clamped = Math.max(min, Math.min(max, value));
+  const pct = (clamped - min) / (max - min);
   const angle = -140 + pct * 280;
   const r = 52, cx = 70, cy = 70;
   const rad = (a) => (a * Math.PI) / 180;
   const arcX = (a) => cx + r * Math.cos(rad(a));
   const arcY = (a) => cy + r * Math.sin(rad(a));
 
-  const startAngle = -140;
-  const endAngle = 140;
-  const sweepAngle = endAngle - startAngle;
-  const filledAngle = startAngle + pct * sweepAngle;
+  const startAngle = -140, endAngle = 140;
+  const filledAngle = startAngle + pct * (endAngle - startAngle);
 
   const arcPath = (from, to) => {
     const large = Math.abs(to - from) > 180 ? 1 : 0;
     return `M ${arcX(from)} ${arcY(from)} A ${r} ${r} 0 ${large} 1 ${arcX(to)} ${arcY(to)}`;
   };
 
-  const color = value >= 2.0 ? "#ef4444" : value >= 1.0 ? "#f59e0b" : "#22c55e";
+  const color = value >= -40 ? "#ef4444" : value >= -50 ? "#f59e0b" : "#22c55e";
 
   return (
     <svg width="140" height="110" viewBox="0 0 140 110" style={{ filter: `drop-shadow(0 0 8px ${color}40)` }}>
       <path d={arcPath(startAngle, endAngle)} fill="none" stroke="#1f2937" strokeWidth="8" strokeLinecap="round" />
-      <path d={arcPath(startAngle, filledAngle)} fill="none" stroke={color} strokeWidth="8" strokeLinecap="round" style={{ transition: "stroke-dasharray 0.5s ease, stroke 0.5s ease" }} />
-      <line x1={cx} y1={cy} x2={cx + (r - 10) * Math.cos(rad(angle))} y2={cy + (r - 10) * Math.sin(rad(angle))} stroke={color} strokeWidth="2" strokeLinecap="round" style={{ transition: "all 0.5s cubic-bezier(0.4, 0, 0.2, 1)" }} />
-      <circle cx={cx} cy={cy} r="4" fill={color} style={{ transition: "fill 0.5s ease" }} />
-      <text x={cx} y={cy + 26} textAnchor="middle" fontSize="15" fontWeight="700" fill={color} fontFamily="'Courier New', monospace" style={{ transition: "fill 0.5s ease" }}>{value.toFixed(1)}</text>
-      <text x={cx} y={cy + 39} textAnchor="middle" fontSize="9" fill="#6b7280" fontFamily="'Courier New', monospace">Volts</text>
+      <path d={arcPath(startAngle, filledAngle)} fill="none" stroke={color} strokeWidth="8" strokeLinecap="round" />
+      <line x1={cx} y1={cy} x2={cx + (r - 10) * Math.cos(rad(angle))} y2={cy + (r - 10) * Math.sin(rad(angle))} stroke={color} strokeWidth="2" strokeLinecap="round" />
+      <circle cx={cx} cy={cy} r="4" fill={color} />
+      <text x={cx} y={cy + 26} textAnchor="middle" fontSize="15" fontWeight="700" fill={color} fontFamily="'Courier New', monospace">{Math.round(value)}</text>
+      <text x={cx} y={cy + 39} textAnchor="middle" fontSize="9" fill="#6b7280" fontFamily="'Courier New', monospace">dBm</text>
     </svg>
   );
 }
@@ -295,7 +293,7 @@ export default function Dashboard() {
                     {activeAlert.label.toUpperCase()}
                   </div>
                   <div style={{ fontSize: 12, color: "#cbd5e1", marginTop: 4 }}>
-                    Signal: <b>{activeAlert.dbm} V</b> &nbsp;·&nbsp; Sound: <b>{activeAlert.sound} dB</b>
+                    Signal: <b>{activeAlert.dbm} dbm</b> &nbsp;·&nbsp; Sound: <b>{activeAlert.sound} dB</b>
                   </div>
                 </div>
               </div>
@@ -316,7 +314,7 @@ export default function Dashboard() {
                       {currentAlert === "PHONE" ? "PHONE DETECTED" : "CLEAR"}
                     </div>
                     <div style={{ fontSize: 10, color: "#475569" }}>THRESHOLD</div>
-                    <div style={{ fontSize: 13, color: "#f59e0b", fontWeight: 600 }}>2.0</div>
+                    <div style={{ fontSize: 13, color: "#f59e0b", fontWeight: 600 }}>-40 dBm</div>
                   </div>
                 </div>
               </div>
@@ -368,7 +366,7 @@ export default function Dashboard() {
                 { label: "PHONE DETECTIONS", value: phoneAlerts, color: "#ef4444" },
                 { label: "TAMPER ALERTS", value: tamperAlerts, color: "#eab308" },
                 { label: "SESSION UPTIME", value: fmtUptime(uptime), color: "#22c55e" },
-                { label: "CURRENT SIGNAL", value: `${dbm.toFixed(1)} V`, color: dbm >= 2.0 ? "#ef4444" : "#e2e8f0" },
+                { label: "CURRENT SIGNAL", value: `${Math.round(dbm)} dBm`, color: dbm >= -40 ? "#ef4444" : "#e2e8f0" },
               ].map((s) => (
                 <div key={s.label} className="glass-card" style={{ border: "1px solid #1e2430", padding: "16px" }}>
                   <div style={{ fontSize: 10, color: "#64748b", letterSpacing: "0.15em", marginBottom: 8, fontWeight: 600 }}>{s.label}</div>
@@ -388,7 +386,7 @@ export default function Dashboard() {
                   </div>
                 </div>
                 <div style={{ height: "120px", width: "100%" }}>
-                  <DbmChart history={dbmHistory} threshold={1.5} />
+                  <DbmChart history={dbmHistory} threshold={-40} />
                 </div>
               </div>
 
@@ -429,7 +427,7 @@ export default function Dashboard() {
               <div style={{ fontSize: 11, color: "#64748b", letterSpacing: "0.2em", marginBottom: 16, fontWeight: 700 }}>SYSTEM ALERT LOG</div>
               <div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr 1fr 1fr 2fr", gap: 12, fontSize: 10, color: "#94a3b8", paddingBottom: 12, borderBottom: "1px solid #1e2430", fontWeight: 600 }}>
-                  <span>TIME</span><span>TYPE</span><span>RF (V)</span><span>SOUND</span><span>STATUS</span>
+                  <span>TIME</span><span>TYPE</span><span>RF (dBm)</span><span>SOUND</span><span>STATUS</span>
                 </div>
                 <div style={{ overflowY: "auto", overflowX: "hidden", paddingRight: "4px" }}>
                   {alerts.length === 0 ? (
@@ -444,7 +442,7 @@ export default function Dashboard() {
                       <span style={{ fontWeight: 800, color: a.type === "PHONE" ? (a.status === "active" ? "#ef4444" : "#991b1b") : (a.status === "active" ? "#eab308" : "#854d0e") }}>
                         {a.type === "PHONE" ? "📡 PHONE" : "⚠ TAMPER"}
                       </span>
-                      <span style={{ color: a.dbm >= 2.0 ? "#ef4444" : "inherit" }}>{a.dbm}</span>
+                      <span style={{ color: a.dbm >= -40 ? "#ef4444" : "inherit" }}>{a.dbm}</span>
                       <span>{a.sound} dB</span>
                       <span style={{ fontSize: 10, letterSpacing: "0.1em", fontWeight: 800, color: a.status === "active" ? "#22c55e" : "#475569" }}>
                         {a.status === "active" ? "● ACTIVE" : "○ RESOLVED"}
