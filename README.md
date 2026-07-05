@@ -81,5 +81,3 @@ This system was designed, engineered, and brought to life through the collaborat
 * **Thenuga Attygalle**
 * **Bihandu Dulmin**
 
-## 📄 License
-This project is licensed under the MIT License - see the LICENSE file for details.
