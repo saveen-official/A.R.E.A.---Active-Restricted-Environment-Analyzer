@@ -8,14 +8,14 @@ A.R.E.A is engineered to maintain security and integrity in sensitive locations 
 **Primary Applications:**
 * **Examination Halls:** Prevent cheating by detecting unauthorized LTE/cellular bursts from hidden smartphones.
 * **Prisons & Correctional Facilities:** Establish integrity by locating contraband communication devices.
-* **Corporate & Government:** Protect confidentiality in restricted, high-security meeting environments (SCIFs).
+* **Corporate & Government:** Protect confidentiality in restricted, high-security meeting environments.
 
 ## ✨ Key Features
-* **Dynamic RF Auto-Zeroing:** The system captures the ambient baseline electromagnetic noise at boot and dynamically creates a moving-average detection window, completely eliminating false positives from background interference.
-* **Cellular Burst Detection:** Utilizes an AD8318 Logarithmic Amplifier to catch micro-bursts of LTE/cellular data transmissions.
-* **Acoustic Threshold Monitoring:** Real-time decibel tracking using a KY-037 sensor with non-blocking sample windows to trigger alerts if noise exceeds designated limits.
+* **Dynamic RF Auto-Zeroing:** The system captures the ambient baseline electromagnetic noise at boot and dynamically tracks voltage drops via an AD8318 Logarithmic Amplifier to catch micro-bursts of LTE/cellular data transmissions.
+* **Acoustic Threshold Monitoring:** Real-time decibel tracking using a KY-037 sensor with remote threshold adjustment via the dashboard.
 * **Tamper & Motion Security:** 3x PIR sensors provide overlapping coverage to detect physical movement or tampering with the hardware.
-* **Multi-Channel Alerts:** Pushes JSON data to a React-based Web Dashboard while simultaneously dispatching critical alerts via SMS and Telegram via a SIM900A module.
+* **Multi-Channel Alerts:** Pushes real-time metrics to a React dashboard while simultaneously dispatching critical alerts via SMS (SIM900A) and the Telegram API.
+* **Local Data Logging:** All telemetry and alert events are securely stored in a local SQLite database for historical auditing.
 
 ---
 
@@ -23,9 +23,9 @@ A.R.E.A is engineered to maintain security and integrity in sensitive locations 
 
 ### Components Used
 * **Microcontroller:** ESP32-S3 (Master System)
-* **RF Sensor:** AD8318 Logarithmic RF Detector (Powered via 5V/9V for max dynamic range)
+* **RF Sensor:** AD8318 Logarithmic RF Detector 
 * **Sound Sensor:** KY-037 Microphone Module
-* **Motion Sensors:** 3x Standard PIR Modules
+* **Motion Sensors:** 3x Standard HC-SR501 PIR Modules
 * **Communications:** SIM900A GSM/GPRS Module
 * **Display:** 16x4 I2C LCD Display
 * **Indicators:** Active Buzzer, Yellow (Tamper) LED, Bright (Sound) LED
@@ -35,7 +35,7 @@ A.R.E.A is engineered to maintain security and integrity in sensitive locations 
 
 | Component | ESP32-S3 Pin | Notes |
 | :--- | :--- | :--- |
-| **AD8318 RF (VOUT)** | `GPIO 6` | Requires strict 5V+ on VCC. Shared GND is critical. |
+| **AD8318 RF (VOUT)** | `GPIO 5` | Shared GND is critical for stable ADC readings. |
 | **KY-037 Sound (A0)** | `GPIO 7` | Analog output for peak-to-peak dB math. |
 | **PIR Sensors (OUT)** | `GPIO 13` | Wire the 3 PIR data pins in parallel (OR configuration). |
 | **SIM900A (TX)** | `GPIO 10` | Connects to ESP32 RX. |
@@ -48,35 +48,38 @@ A.R.E.A is engineered to maintain security and integrity in sensitive locations 
 
 ---
 
-## 💻 Software & Libraries
+## 💻 Software & Tech Stack
 
-The ESP32-S3 firmware relies on a fast-lane/slow-lane loop architecture to sample analog pins at maximum CPU speed while safely pushing I2C and Serial JSON updates every 100ms without blocking.
+The architecture is split across a microcontroller firmware layer, a Node.js middleware server, and a React frontend.
 
-**Required Arduino Libraries:**
-* [`ArduinoJson`](https://arduinojson.org/) (For packaging React dashboard payloads)
-* [`LiquidCrystal_I2C`](https://github.com/johnrickman/LiquidCrystal_I2C) (For the local UI)
-* `Wire.h` (Built-in I2C)
-* `HardwareSerial.h` (Built-in for SIM900A AT Commands)
+**1. ESP32 Firmware (C++)**
+Utilizes a non-blocking fast-lane/slow-lane loop architecture to sample analog pins continuously while safely pushing I2C and Serial JSON updates every 100ms.
+* `ArduinoJson` (Payload packaging)
+* `LiquidCrystal_I2C` (Local UI)
 
-**Dashboard Ecosystem:**
-* The ESP32 pushes a continuous JSON stream over Serial/USB.
-* A **Node.js** backend intercepts the stream and pipes it to the frontend.
-* A **React.js** web dashboard visualizes the RF gauge, sound levels, and alert states in real-time.
+**2. Backend Server (Node.js)**
+Intercepts the USB Serial stream, logs data, and routes notifications.
+* `express` (REST API routing)
+* `socket.io` (Bi-directional real-time telemetry)
+* `better-sqlite3` (Local event and history logging)
+* `serialport` (Hardware communication)
+
+**3. Frontend Dashboard (React.js)**
+A responsive, real-time UI featuring a live RF gauge, interactive sparkline charts, and remote environment controls.
 
 ---
 
 ## 🚀 Future Roadmap
-- [ ] **Mesh Networking Integration:** Transition from standalone units to an interconnected mesh network (via ESP-NOW or standard Wi-Fi). This will allow dozens of A.R.E.A systems in adjacent rooms to report back to a single, centralized administrator dashboard for massive facility monitoring.
-- [ ] **Battery Backup System:** Seamless failover to a Li-Po cell if primary facility power is cut.
+- [ ] **Mesh Networking Integration:** Transition from standalone units to an interconnected mesh network. This will allow dozens of A.R.E.A systems in adjacent rooms to report back to a single, centralized administrator dashboard for massive facility monitoring.
 
 ---
 
 ## 🤝 Credits & Team
 This system was designed, engineered, and brought to life through the collaborative efforts of our project team:
+* **Saveen Gimsara**
 * **Vinod Lakshan**
 * **Thenuga Attygalle**
 * **Bihandu Dulmin**
-* *(And the repository owner)*
 
 ## 📄 License
 This project is licensed under the MIT License - see the LICENSE file for details.
