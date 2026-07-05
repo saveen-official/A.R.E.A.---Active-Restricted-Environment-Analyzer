@@ -23,12 +23,12 @@ A.R.E.A is engineered to maintain security and integrity in sensitive locations 
 
 ### Components Used
 * **Microcontroller:** ESP32-S3 (Master System)
-* **RF Sensor:** AD8318 Logarithmic RF Detector 
+* **RF Sensor:** AD8318 Logarithmic RF Power Detector 
 * **Sound Sensor:** KY-037 Microphone Module
 * **Motion Sensors:** 3x Standard HC-SR501 PIR Modules
 * **Communications:** SIM900A GSM/GPRS Module
 * **Display:** 16x4 I2C LCD Display
-* **Indicators:** Active Buzzer, Yellow (Tamper) LED, Bright (Sound) LED
+* **Indicators:** Active Buzzer, Yellow (Tamper) LED, Bright Red (Sound) LED
 
 ### 🔌 Pinout & Wiring Guide
 *Note: All modules must share a common Ground (GND) with the ESP32-S3 to ensure accurate analog readings.*
@@ -76,7 +76,7 @@ A responsive, real-time UI featuring a live RF gauge, interactive sparkline char
 
 ## 🤝 Credits & Team
 This system was designed, engineered, and brought to life through the collaborative efforts of our project team:
-* **Saveen Gimsara**
+* **Saveen Gimsara** (Me - repository owner)
 * **Vinod Lakshan**
 * **Thenuga Attygalle**
 * **Bihandu Dulmin**
