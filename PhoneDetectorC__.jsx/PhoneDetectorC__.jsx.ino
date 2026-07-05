@@ -23,10 +23,18 @@ LiquidCrystal_I2C lcd(0x27, 16, 4);
 #define I2C_SCL          9
 
 // ── Thresholds ────────────────────────────────────────────────
-const float RF_THRESHOLD_DBM = -40.0;
+const float RF_THRESHOLD_DBM = -40.0;   // Matches server RF_THRESH; tune if needed (-50 = more sensitive)
 float SOUND_THRESHOLD_DB = 55.0;
 
-int systemBaseline = 2500; // This will hold the "quiet" value captured at boot
+// AD8318 transfer function (typical @ ~2.4 GHz — calibrate against your module)
+const float RF_ADC_FULL_SCALE        = 4095.0f;
+const float RF_ADC_VOLTAGE           = 3.3f;
+const float AD8318_SLOPE_V_PER_DBM   = -0.025f;  // −25 mV/dB
+float AD8318_INTERCEPT_V             = 2.5f;     // adjust if readings are offset
+const int   RF_ADC_DROP_THRESHOLD    = 60;       // ADC counts below ambient = burst detected
+
+float rfAmbient    = 2500.0f;  // Slow-tracking quiet-room baseline
+int   systemBaseline = 2500;   // Boot snapshot for debug / LCD
 
 // ── Non-blocking sound sampler state ─────────────────────────
 int   soundPeakMax    = 0;
@@ -35,8 +43,9 @@ unsigned long soundWindowStart = 0;
 float currentSoundDb  = 0.0; 
 int   soundTriggerCount = 0;
 
-unsigned long rfSum = 0;
-unsigned long rfSampleCount = 0;
+// RF burst capture — track MINIMUM ADC (AD8318 drops voltage when RF rises)
+int rfMin           = 4095;
+int rfSampleCount   = 0;
 
 // ── Alert cooldown state ──────────────────────────────────────
 unsigned long lastPhoneAlert  = 0;
@@ -108,15 +117,24 @@ void setup() {
   sim900a.begin(9600, SERIAL_8N1, PIN_SIM_RX, PIN_SIM_TX);
   delay(1000);
 
-  // Capture the ambient RF environment for 1 second
+  // Capture ambient RF for 2 seconds — keep phones away during boot
   long sum = 0;
-  for(int i = 0; i < 50; i++) {
+  for (int i = 0; i < 100; i++) {
     sum += analogRead(PIN_RF_SENSOR);
     delay(20);
   }
-  systemBaseline = sum / 50; // Set this as our "0" point
+  systemBaseline = sum / 100;
+  rfAmbient = (float)systemBaseline;
+
+  // Calibrate dBm from measured quiet-room voltage (assume ~-55 dBm at boot)
+  const float AMBIENT_DBM_AT_BOOT = -55.0f;
+  float bootVoltage = (systemBaseline / RF_ADC_FULL_SCALE) * RF_ADC_VOLTAGE;
+  AD8318_INTERCEPT_V = bootVoltage - (AD8318_SLOPE_V_PER_DBM * AMBIENT_DBM_AT_BOOT);
+
   Serial.print("[SYSTEM] Baseline captured at: ");
   Serial.println(systemBaseline);
+  Serial.print("[SYSTEM] Calibrated intercept V: ");
+  Serial.println(AD8318_INTERCEPT_V, 3);
   
   lcd.clear();
 
@@ -130,14 +148,20 @@ void setup() {
   soundWindowStart = millis();
 }
 
-// ── Helper: Map dBm to 0-5 bars ──────────────────────────────
+// ── AD8318: ADC count → estimated input power (dBm) ───────────
+float adcToPinDbm(int adc) {
+  float voltage = (adc / RF_ADC_FULL_SCALE) * RF_ADC_VOLTAGE;
+  return (voltage - AD8318_INTERCEPT_V) / AD8318_SLOPE_V_PER_DBM;
+}
+
+// ── Map real dBm to 0-5 bars (stronger / less-negative = more bars) ──
 int getSignalBars(float dbm) {
-  if (dbm >= 8.0) return 5; 
-  if (dbm >= 6.0) return 4;
-  if (dbm >= 4.0) return 3;
-  if (dbm >= 2.0) return 2;
-  if (dbm >= 1.0) return 1;
-  return 0; 
+  if (dbm >= -35.0f) return 5;
+  if (dbm >= -45.0f) return 4;
+  if (dbm >= -50.0f) return 3;
+  if (dbm >= -55.0f) return 2;
+  if (dbm >= -60.0f) return 1;
+  return 0;
 }
 
 // ── Main loop ─────────────────────────────────────────────────
@@ -178,7 +202,8 @@ void loop() {
   if (sample > soundPeakMax) soundPeakMax = sample;
   if (sample < soundPeakMin) soundPeakMin = sample;
   
-  rfSum += analogRead(PIN_RF_SENSOR);
+  int rfSample = analogRead(PIN_RF_SENSOR);
+  if (rfSample < rfMin) rfMin = rfSample;
   rfSampleCount++;
 
   if (now - soundWindowStart >= 50) {
@@ -221,34 +246,32 @@ void loop() {
   if (now - lastJsonSend >= JSON_INTERVAL) {
     lastJsonSend = now;
   
-    // 1. Calculate the true running average over the last 100ms window
-    int rfAdc = 4095; 
+    // 1. Use lowest ADC in window — catches brief phone TX bursts (AD8318 drops on RF)
+    int rfBurstAdc = 4095;
     if (rfSampleCount > 0) {
-      rfAdc = rfSum / rfSampleCount;
+      rfBurstAdc = rfMin;
     }
-    
-    
-    // Reset our sample collectors immediately for the next window
-    rfSum = 0;
+    rfMin = 4095;
     rfSampleCount = 0;
 
-    // 2. CORRECTLY ORDERED INVERTED THRESHOLDS
-    // Since your sensor drops on signal, RAW_DETECT is the small number, RAW_CLEAR is the big number
-    int RAW_CLEAR = systemBaseline;        // Ambient room noise at boot (e.g., ~2500)
-    int RAW_DETECT = systemBaseline - 200; // Expected drop ceiling when phone bursts (e.g., ~2100)
-    
-    // 3. FIXED CONSTRAINT (Smaller parameter absolute value MUST come first)
-    int safeAdc = constrain(rfAdc, RAW_DETECT, RAW_CLEAR);
-    
-    // 4. FIXED INVERTED MAP (High baseline value = 0% | Low drop value = 100%)
-    float normalizedRf = map(safeAdc, RAW_CLEAR, RAW_DETECT, 0, 100);
-    float rfDbm = normalizedRf / 10.0f;
-    
-    int bars = getSignalBars(rfDbm); 
-    bool pirState = digitalRead(PIN_PIR);
+    // 2. Burst drop vs slow ambient baseline
+    int adcDrop = (int)(rfAmbient + 0.5f) - rfBurstAdc;
 
-    const float RF_SENSITIVITY_THRESHOLD = 1.0;
-    bool rfDetected = (rfDbm >= RF_SENSITIVITY_THRESHOLD);
+    // 3. Real dBm from AD8318 transfer function
+    float rfDbm = adcToPinDbm(rfBurstAdc);
+
+    // 4. Detect on burst drop only (relative to tracked ambient)
+    bool rfDetected = (adcDrop >= RF_ADC_DROP_THRESHOLD);
+
+    // 5. Always track ambient — slow when detecting, faster when quiet
+    if (rfDetected) {
+      rfAmbient = (rfAmbient * 0.999f) + ((float)rfBurstAdc * 0.001f);
+    } else {
+      rfAmbient = (rfAmbient * 0.95f) + ((float)rfBurstAdc * 0.05f);
+    }
+
+    int bars = getSignalBars(rfDbm);
+    bool pirState = digitalRead(PIN_PIR);
 
     String alertType = "NONE";
 
@@ -270,7 +293,8 @@ void loop() {
     StaticJsonDocument<200> doc;
     doc["bars"]  = bars;
     doc["dbm"]   = (int)rfDbm;
-    doc["rfRaw"] = rfAdc;
+    doc["rfRaw"] = rfBurstAdc;
+    doc["drop"]  = adcDrop;
     doc["sound"] = (int)currentSoundDb;
     doc["pir"]   = pirState ? 1 : 0;
     doc["alert"] = alertType;
